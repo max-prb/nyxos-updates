@@ -1,0 +1,24 @@
+# Empreintes SHA-256 de sources à ajouter à nyxos/sources.sha256 (sites injoignables depuis le poste qui
+# prépare les recettes). Adresse finissant par « / » : liste des archives proposées dans ce dossier.
+name: Empreintes de sources
+on:
+  workflow_dispatch:
+    inputs:
+      urls: { description: "Adresses https séparées par des espaces", required: true }
+permissions: { contents: read }
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Télécharger et calculer
+        env: { URLS: "${{ inputs.urls }}" }
+        run: |
+          for u in $URLS; do
+            case $u in https://*) ;; *) echo "::error::adresse refusée : $u"; exit 1 ;; esac
+            if [[ $u == */ ]]; then
+              curl -fsSL --retry 3 "$u" | grep -oE '[A-Za-z0-9._+-]+\.tar\.(xz|gz|bz2|zst)' | sort -uV | tail -8 | sed "s|^|LISTE $u |"
+            else
+              curl -fsSL --retry 3 -o f "$u"
+              echo "SOMME $(sha256sum f | cut -d' ' -f1)  ${u##*/}"
+            fi
+          done
