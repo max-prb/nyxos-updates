@@ -1,0 +1,45 @@
+# Promouvoir la Bêta en Stable : quand une version du canal Bêta (release « nyxos-repo-beta ») a été essayée
+# et validée sur ton PC, elle devient la version des PC de la famille (canal Stable, release « nyxos-repo »).
+# Lancement à la main : onglet Actions › « NyxOS — promouvoir la Bêta en Stable » › Run workflow.
+# Paquets d'abord (vérifiés un par un), liste signée en dernier : un PC du canal Stable ne voit jamais une
+# liste dont les paquets manquent. La signature de la liste est celle de la Bêta (même clé, même contenu).
+name: NyxOS — promouvoir la Bêta en Stable
+on: workflow_dispatch
+permissions: { contents: write }
+concurrency: { group: nyxos-build, cancel-in-progress: false }
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+    steps:
+      - name: Copier la Bêta dans Stable
+        run: |
+          set -euo pipefail
+          mkdir w && cd w
+          gh release download nyxos-repo-beta -p index -p index.sig
+          gh release view nyxos-repo > /dev/null 2>&1 ||
+            gh release create nyxos-repo --title "NyxOS — mises à jour" \
+              --notes "Paquets de NyxOS validés : canal Stable (Paramètres › Mises à jour › Canal)."
+          dig() { gh api "repos/$GH_REPO/releases/tags/$1" --jq '.assets[] | "\(.name) \(.digest)"'; }
+          beta=$(dig nyxos-repo-beta) stable=$(dig nyxos-repo)
+          n=0
+          while read -r name v sum _; do
+            f="$name-$v.nyx"
+            grep -qxF "$f sha256:$sum" <<< "$beta" || { echo "::error::$f : absent de la Bêta ou différent de sa liste"; exit 1; }
+            grep -qxF "$f sha256:$sum" <<< "$stable" && continue
+            gh release download nyxos-repo-beta -p "$f" --clobber
+            [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$sum" ] || { echo "::error::$f : somme différente après téléchargement"; exit 1; }
+            gh release upload nyxos-repo "$f" --clobber
+            rm -f "$f"; n=$((n + 1))
+          done < index
+          stable=$(dig nyxos-repo)
+          while read -r name v sum _; do
+            grep -qxF "$name-$v.nyx sha256:$sum" <<< "$stable" || { echo "::error::$name-$v.nyx : en ligne ≠ liste"; exit 1; }
+          done < index
+          gh release upload nyxos-repo index index.sig --clobber
+          # Anciennes versions qui ne sont plus dans la liste : retirées.
+          want=$(awk '{print $1 "-" $2 ".nyx"}' index; printf 'index\nindex.sig\n')
+          for a in $(gh release view nyxos-repo --json assets -q '.assets[].name'); do
+            grep -qxF "$a" <<< "$want" || gh release delete-asset nyxos-repo "$a" -y
+          done
+          echo "Stable = Bêta : $(wc -l < index) paquets, $n copié(s)."
