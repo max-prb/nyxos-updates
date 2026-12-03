@@ -14,8 +14,13 @@ jobs:
         env: { URLS: "${{ inputs.urls }}" }
         run: |
           for u in $URLS; do
-            case $u in https://*) ;; *) echo "::error::adresse refusée : $u"; exit 1 ;; esac
-            if [[ $u == */ ]]; then
+            case $u in https://*|git+https://*) ;; *) echo "::error::adresse refusée : $u"; exit 1 ;; esac
+            if [[ $u == git+* ]]; then   # git+https://dépôt#étiquette : commit de l'étiquette (empreinte des sources git)
+              r=${u#git+}; t=${r##*#}; r=${r%#*}
+              c=$(git ls-remote "$r" "refs/tags/$t^{}" | cut -f1); [ -n "$c" ] || c=$(git ls-remote "$r" "refs/tags/$t" "refs/heads/$t" | head -1 | cut -f1)
+              n=${r##*/}; echo "SOMME $c  ${n%.git}-$t.git"
+              git ls-remote --tags "$r" | grep -v '\^{}' | sed 's|.*refs/tags/||' | sort -V | tail -5 | sed "s|^|LISTE $r |"
+            elif [[ $u == */ ]]; then
               curl -fsSL --retry 3 "$u" | grep -oE '[A-Za-z0-9._+-]+\.tar\.(xz|gz|bz2|zst)' | sort -uV | tail -8 | sed "s|^|LISTE $u |"
             else
               curl -fsSL --retry 3 -o f "$u"
